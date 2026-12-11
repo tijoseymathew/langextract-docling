@@ -243,11 +243,15 @@ def _cell_locations(
       One location per cell; () when the table has no geometry at all, so
       that a table from a markdown source still narrows to cell text; or
       None when the table is placed on a page but its cells are not
-      placed within it, which makes every cell box untrustworthy.
+      placed within it, or when the table spans more than one page.
   """
   prov = next(iter(getattr(table, "prov", None) or ()), None)
   if prov is None:
     return ()
+  # Cell boxes have no page number. The same coordinates can fit on
+  # several pages, so containment alone cannot identify the right one.
+  if any(part.page_no != prov.page_no for part in table.prov):
+    return None
   page = (doc.pages or {}).get(prov.page_no) if doc is not None else None
   if page is None:
     return None
