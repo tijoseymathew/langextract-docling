@@ -67,15 +67,15 @@ def _table_bbox(rows: int, cols: int) -> BoundingBox:
   )
 
 
-def _table_span(
+def _table_document(
     rows: list[list[str]],
     *,
     paginated: bool = True,
     drop_box: tuple[int, int] | None = None,
     stray_box: tuple[int, int] | None = None,
     caption: str | None = None,
-):
-  """Serializes a one-table document; returns (markdown, the table's span).
+) -> DoclingDocument:
+  """Builds a document with one table.
 
   Args:
       rows: Cell text, row by row, laid out on a grid of known boxes.
@@ -126,6 +126,11 @@ def _table_span(
           else doc.add_text(label=DocItemLabel.CAPTION, text=caption)
       ),
   )
+  return doc
+
+
+def _table_span(rows: list[list[str]], **kwargs):
+  doc = _table_document(rows, **kwargs)
   serializer = provenance_serializer.ProvenanceMarkdownSerializer(doc=doc)
   text, pmap = serializer.serialize_with_provenance()
   (span,) = [s for s in pmap.spans if s.doc_item_ref.startswith("#/tables/")]
@@ -360,6 +365,40 @@ class TestTableCells:
     (location,) = sub.locations
     assert location.bbox == span.sub_locations[2].bbox
     assert location.bbox != span.sub_locations[1].bbox
+
+  def test_multipage_table_keeps_both_pages_without_guessing_a_cell(self):
+    amount = "EUR 100.00"
+    doc = _table_document([["Amount"], [amount], [amount]])
+    doc.add_page(page_no=2, size=Size(width=_PAGE_WIDTH, height=_PAGE_HEIGHT))
+    table = doc.tables[0]
+    table.prov.append(table.prov[0].model_copy(update={"page_no": 2}))
+    # The second page repeats the amount at the same coordinates.
+    cells = table.data.table_cells
+    cells[2].bbox = cells[1].bbox
+    serializer = provenance_serializer.ProvenanceMarkdownSerializer(doc=doc)
+    text, pmap = serializer.serialize_with_provenance()
+
+    second = text.index(amount, text.index(amount) + len(amount))
+    (sub,) = pmap.narrow(second, second + len(amount))
+    assert not sub.exact
+    assert [loc.page_no for loc in sub.locations] == [1, 2]
+    assert sub.locations == pmap.spans[0].locations
+
+  def test_multiple_locations_on_one_page_still_allow_cell_boxes(self):
+    amount = "EUR 100.00"
+    doc = _table_document([["Amount"], [amount]])
+    table = doc.tables[0]
+    table.prov.append(table.prov[0].model_copy())
+    serializer = provenance_serializer.ProvenanceMarkdownSerializer(doc=doc)
+    text, pmap = serializer.serialize_with_provenance()
+
+    start = text.index(amount)
+    (sub,) = pmap.narrow(start, start + len(amount))
+    (location,) = sub.locations
+    assert sub.exact
+    assert location.page_no == 1
+    box = _cell_bbox(1, 0).to_bottom_left_origin(_PAGE_HEIGHT)
+    assert location.bbox == (box.l, box.t, box.r, box.b)
 
   def test_table_without_a_page_narrows_to_cell_text_without_boxes(self):
     _, span = _table_span([["Site"], ["Reykjavik"]], paginated=False)
